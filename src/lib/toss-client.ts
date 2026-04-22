@@ -1,0 +1,1 @@
+export const GENERATION_PRICE = 2900
