@@ -2,7 +2,7 @@
 
 import { useState } from 'react'
 import { motion, AnimatePresence } from 'framer-motion'
-import { Sparkles, CreditCard, ChevronRight } from 'lucide-react'
+import { CreditCard, ChevronRight } from 'lucide-react'
 import { loadTossPayments } from '@tosspayments/payment-sdk'
 import UploadZone from '@/components/upload/UploadZone'
 import SpeciesSelector from '@/components/generate/SpeciesSelector'
@@ -10,6 +10,28 @@ import type { Species } from '@/types'
 import { GENERATION_PRICE } from '@/lib/toss-client'
 
 type Step = 'upload' | 'configure'
+
+function compressImage(file: File): Promise<string> {
+  return new Promise((resolve) => {
+    const img = new Image()
+    const url = URL.createObjectURL(file)
+    img.onload = () => {
+      const MAX = 1024
+      let { width, height } = img
+      if (width > MAX || height > MAX) {
+        if (width > height) { height = Math.round((height / width) * MAX); width = MAX }
+        else { width = Math.round((width / height) * MAX); height = MAX }
+      }
+      const canvas = document.createElement('canvas')
+      canvas.width = width
+      canvas.height = height
+      canvas.getContext('2d')!.drawImage(img, 0, 0, width, height)
+      URL.revokeObjectURL(url)
+      resolve(canvas.toDataURL('image/jpeg', 0.85))
+    }
+    img.src = url
+  })
+}
 
 export default function GenerateClient() {
   const [step, setStep] = useState<Step>('upload')
@@ -33,38 +55,20 @@ export default function GenerateClient() {
     setError(null)
 
     try {
-      // 1. 생성 레코드 + presigned URL 발급
-      const createRes = await fetch('/api/generation/create', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({
-          contentType: file.type,
-          fileSize: file.size,
-          species,
-          breed: breed || undefined,
-          petName: petName || undefined,
-        }),
-      })
+      const imageBase64 = await compressImage(file)
+      const orderId = crypto.randomUUID()
 
-      if (!createRes.ok) {
-        const { error: msg } = await createRes.json()
-        throw new Error(msg)
-      }
+      sessionStorage.setItem(`babypet_${orderId}`, JSON.stringify({
+        imageBase64,
+        species,
+        breed: breed || '',
+        petName: petName || '',
+      }))
 
-      const { generationId, presignedUrl } = await createRes.json()
-
-      // 2. R2에 이미지 업로드
-      await fetch(presignedUrl, {
-        method: 'PUT',
-        body: file,
-        headers: { 'Content-Type': file.type },
-      })
-
-      // 3. 토스페이먼츠 결제 시작
       const tossPayments = await loadTossPayments(process.env.NEXT_PUBLIC_TOSS_CLIENT_KEY!)
       await tossPayments.requestPayment('카드', {
         amount: GENERATION_PRICE,
-        orderId: generationId,
+        orderId,
         orderName: 'BabyPet 아기 모습 생성 (3장)',
         successUrl: `${window.location.origin}/generate/complete`,
         failUrl: `${window.location.origin}/generate?error=payment_failed`,
